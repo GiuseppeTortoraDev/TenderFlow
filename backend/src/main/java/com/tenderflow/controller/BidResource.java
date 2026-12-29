@@ -10,6 +10,7 @@ import io.quarkus.panache.common.Sort;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
@@ -21,6 +22,7 @@ import org.eclipse.microprofile.openapi.annotations.security.SecurityRequirement
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
+import org.hibernate.exception.ConstraintViolationException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -108,7 +110,17 @@ public class BidResource {
         bid.bidderName = authenticatedName;
         bid.tender = tender;
         bid.submissionDate = LocalDateTime.now();
-        bid.persist();
+        try {
+            // Il flush immediato fa emergere qui il vincolo unico, prima di audit ed evento Kafka
+            bid.persistAndFlush();
+        } catch (PersistenceException e) {
+            if (isConstraintViolation(e)) {
+                throw new BusinessException(
+                        "Hai gia' un'offerta registrata per questa gara. Aggiorna la pagina e riprova.",
+                        Response.Status.CONFLICT);
+            }
+            throw e;
+        }
 
         AuditLog.record(
                 tenderId,
@@ -121,6 +133,15 @@ public class BidResource {
         bidEmitter.send(bid);
 
         return Response.status(Response.Status.CREATED).entity(bid).build();
+    }
+
+    private static boolean isConstraintViolation(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @GET

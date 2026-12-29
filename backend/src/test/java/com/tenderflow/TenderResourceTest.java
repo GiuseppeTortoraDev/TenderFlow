@@ -1,20 +1,35 @@
 package com.tenderflow;
 
+import com.tenderflow.model.Bid;
+import com.tenderflow.model.Tender;
 import com.tenderflow.service.TenderLifecycleService;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
 import io.smallrye.jwt.build.Jwt;
 import jakarta.inject.Inject;
+import jakarta.persistence.PersistenceException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @QuarkusTest
@@ -400,5 +415,90 @@ public class TenderResourceTest {
                 .then().statusCode(404);
         given().auth().oauth2(buyerToken).when().get("/api/tenders/" + tenderId + "/document")
                 .then().statusCode(200);
+    }
+
+    @Test
+    public void testSimultaneousFirstBidsCreateOnlyOneBid() throws Exception {
+        Integer tenderId = given()
+                .auth().oauth2(buyerToken)
+                .contentType(ContentType.JSON)
+                .body("""
+                    { "title": "Gara invii simultanei", "budget": 50000.00, "status": "OPEN" }
+                    """)
+                .when()
+                .post("/api/tenders")
+                .then()
+                .statusCode(201)
+                .extract()
+                .path("id");
+
+        // Lo stesso importo inviato 8 volte insieme, come con un doppio clic o un retry di rete
+        int requests = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(requests);
+        List<Integer> statuses = new ArrayList<>();
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Integer>> futures = new ArrayList<>();
+            for (int i = 0; i < requests; i++) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return given()
+                            .auth().oauth2(supplierToken)
+                            .contentType(ContentType.JSON)
+                            .body("{ \"amount\": 40000.00 }")
+                            .when()
+                            .post("/api/tenders/" + tenderId + "/bids")
+                            .statusCode();
+                }));
+            }
+            start.countDown();
+            for (Future<Integer> future : futures) {
+                statuses.add(future.get(30, TimeUnit.SECONDS));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // Una sola creata; le altre 409 (vincolo) o 400 (offerta non migliorativa), mai 500
+        assertEquals(1, Collections.frequency(statuses, 201), statuses.toString());
+        assertTrue(statuses.stream().allMatch(s -> s == 201 || s == 409 || s == 400), statuses.toString());
+
+        given()
+                .auth().oauth2(buyerToken)
+                .when()
+                .get("/api/tenders/" + tenderId + "/bids")
+                .then()
+                .statusCode(200)
+                .body("size()", is(1));
+    }
+
+    @Test
+    public void testDatabaseRejectsDuplicateBid() {
+        Long tenderId = QuarkusTransaction.requiringNew().call(() -> {
+            Tender tender = new Tender();
+            tender.title = "Gara vincolo unico";
+            tender.budget = new BigDecimal("1000.00");
+            tender.status = "OPEN";
+            tender.persist();
+            newBid(tender, "900.00").persist();
+            return tender.id;
+        });
+
+        assertThrows(PersistenceException.class, () -> QuarkusTransaction.requiringNew().run(() -> {
+            Tender tender = Tender.findById(tenderId);
+            newBid(tender, "800.00").persistAndFlush();
+        }));
+
+        long saved = QuarkusTransaction.requiringNew().call(() -> Bid.count("tender.id", tenderId));
+        assertEquals(1L, saved);
+    }
+
+    private static Bid newBid(Tender tender, String amount) {
+        Bid bid = new Bid();
+        bid.tender = tender;
+        bid.bidderEmail = "supplier@tenderflow.it";
+        bid.bidderName = "Supplier Test SpA";
+        bid.amount = new BigDecimal(amount);
+        return bid;
     }
 }
