@@ -14,7 +14,9 @@ export class AuthComponent {
 
   isLoginMode = signal(true);
   isLoading = signal(false);
-  errorMessage = signal('');
+  errorMessage = signal(
+    this.authService.sessionExpired() ? 'Sessione scaduta. Accedi di nuovo per continuare.' : ''
+  );
 
   formData = {
     fullName: '',
