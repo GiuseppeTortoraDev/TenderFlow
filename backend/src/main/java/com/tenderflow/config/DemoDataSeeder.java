@@ -36,12 +36,12 @@ public class DemoDataSeeder {
         // 1. Utenti Demo (Password comune: TenderFlow2026!)
         String defaultHash = BcryptUtil.bcryptHash("TenderFlow2026!");
 
-        User buyer1 = createUser("procurement@comune-milano.it", "Direzione Acquisti - Comune di Milano", "BUYER", defaultHash);
-        User buyer2 = createUser("gare@infrastrutture-italia.it", "Ufficio Gare - Infrastrutture Italia S.p.A.", "BUYER", defaultHash);
+        User buyer1 = createUser("procurement@comune.example", "Direzione Acquisti - Comune di Milano", "BUYER", defaultHash);
+        User buyer2 = createUser("gare@infrastrutture.example", "Ufficio Gare - Infrastrutture Italia S.p.A.", "BUYER", defaultHash);
 
-        User sup1 = createUser("offerte@techsolutions.it", "TechSolutions Enterprise S.r.l.", "SUPPLIER", defaultHash);
-        User sup2 = createUser("gare@clouditalia.it", "CloudItalia Sistemi S.p.A.", "SUPPLIER", defaultHash);
-        User sup3 = createUser("commerciale@edildigitale.it", "EdilDigitale & SmartGrid S.r.l.", "SUPPLIER", defaultHash);
+        User sup1 = createUser("offerte@techsolutions.example", "TechSolutions Enterprise S.r.l.", "SUPPLIER", defaultHash);
+        User sup2 = createUser("gare@clouditalia.example", "CloudItalia Sistemi S.p.A.", "SUPPLIER", defaultHash);
+        User sup3 = createUser("commerciale@edildigitale.example", "EdilDigitale & SmartGrid S.r.l.", "SUPPLIER", defaultHash);
 
         // 2. Gara #1: CLOSED & AGGIUDICATA (popola subito i KPI Risparmio e Top Fornitori)
         Tender t1 = new Tender();
