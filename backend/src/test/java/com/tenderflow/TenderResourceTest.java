@@ -2,13 +2,18 @@ package com.tenderflow;
 
 import com.tenderflow.model.Bid;
 import com.tenderflow.model.Tender;
+import com.tenderflow.service.DomainEventPublisher.BidSaved;
 import com.tenderflow.service.TenderLifecycleService;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
 import io.smallrye.jwt.build.Jwt;
+import io.smallrye.reactive.messaging.memory.InMemoryConnector;
+import io.smallrye.reactive.messaging.memory.InMemorySink;
+import jakarta.enterprise.event.Event;
 import jakarta.inject.Inject;
 import jakarta.persistence.PersistenceException;
+import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +42,13 @@ public class TenderResourceTest {
 
     @Inject
     TenderLifecycleService lifecycleService;
+
+    @Inject
+    Event<BidSaved> bidEvents;
+
+    @Inject
+    @Connector("smallrye-in-memory")
+    InMemoryConnector connector;
 
     private static final LocalDate FUTURE_DATE = LocalDate.now().plusDays(30);
 
@@ -491,6 +503,30 @@ public class TenderResourceTest {
 
         long saved = QuarkusTransaction.requiringNew().call(() -> Bid.count("tender.id", tenderId));
         assertEquals(1L, saved);
+    }
+
+    @Test
+    public void testKafkaEventIsSentOnlyAfterCommit() throws Exception {
+        InMemorySink<Bid> sink = connector.sink("bid-events-out");
+        sink.clear();
+
+        // Transazione annullata: l'evento non deve partire
+        assertThrows(IllegalStateException.class, () -> QuarkusTransaction.requiringNew().run(() -> {
+            bidEvents.fire(new BidSaved(newBid(null, "500.00")));
+            throw new IllegalStateException("rollback simulato");
+        }));
+
+        // Transazione confermata: l'evento parte, ma solo dopo il commit
+        QuarkusTransaction.requiringNew().run(() -> {
+            bidEvents.fire(new BidSaved(newBid(null, "400.00")));
+            assertEquals(0, sink.received().size(), "Evento inviato prima del commit");
+        });
+
+        for (int i = 0; i < 50 && sink.received().isEmpty(); i++) {
+            Thread.sleep(100);
+        }
+        assertEquals(1, sink.received().size());
+        assertEquals(new BigDecimal("400.00"), sink.received().get(0).getPayload().amount);
     }
 
     private static Bid newBid(Tender tender, String amount) {

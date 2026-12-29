@@ -7,6 +7,7 @@ import com.tenderflow.model.AuditLog;
 import com.tenderflow.model.Bid;
 import com.tenderflow.model.Tender;
 import com.tenderflow.service.DocumentStorageService;
+import com.tenderflow.service.DomainEventPublisher.TenderChanged;
 import com.tenderflow.service.TenderLifecycleService;
 import io.quarkus.panache.common.Page;
 import io.quarkus.panache.common.Parameters;
@@ -14,6 +15,7 @@ import io.quarkus.panache.common.Sort;
 import io.quarkus.security.Authenticated;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Event;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.*;
@@ -28,8 +30,6 @@ import org.eclipse.microprofile.openapi.annotations.responses.APIResponses;
 import org.eclipse.microprofile.openapi.annotations.security.SecurityRequirement;
 import org.eclipse.microprofile.openapi.annotations.security.SecurityScheme;
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
-import org.eclipse.microprofile.reactive.messaging.Channel;
-import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jboss.resteasy.reactive.RestForm;
 import org.jboss.resteasy.reactive.multipart.FileUpload;
 
@@ -58,8 +58,8 @@ public class TenderResource {
     @Inject
     DocumentStorageService documentStorageService;
 
-    @Channel("tender-events-out")
-    Emitter<Tender> tenderEmitter;
+    @Inject
+    Event<TenderChanged> tenderEvents;
 
     @GET
     @Authenticated
@@ -151,7 +151,7 @@ public class TenderResource {
                 String.format("Gara creata in stato %s con budget € %s", tender.status, tender.budget));
 
         if ("OPEN".equals(tender.status)) {
-            tenderEmitter.send(tender);
+            tenderEvents.fire(new TenderChanged(tender));
         }
 
         return Response.status(Response.Status.CREATED).entity(tender).build();
@@ -178,7 +178,7 @@ public class TenderResource {
         tender.status = "OPEN";
         AuditLog.record(tender.id, "PUBLISHED", jwt.getName(), jwt.getClaim("fullName"),
                 "Gara pubblicata e aperta alle offerte");
-        tenderEmitter.send(tender);
+        tenderEvents.fire(new TenderChanged(tender));
 
         return Response.ok(tender).build();
     }
