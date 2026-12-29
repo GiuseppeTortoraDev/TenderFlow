@@ -131,8 +131,8 @@ export class TenderService {
     return this.http.post<Tender>(`${this.apiUrl}/${tenderId}/document`, formData);
   }
 
-  getDocumentUrl(tenderId: number): string {
-    return `${this.apiUrl}/${tenderId}/document`;
+  downloadDocument(tenderId: number): Observable<Blob> {
+    return this.http.get(`${this.apiUrl}/${tenderId}/document`, { responseType: 'blob' });
   }
 
   getAuditLogs(tenderId: number): Observable<AuditLogEntry[]> {

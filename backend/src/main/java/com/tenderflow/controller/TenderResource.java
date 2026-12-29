@@ -1,5 +1,6 @@
 package com.tenderflow.controller;
 
+import com.tenderflow.dto.CreateTenderRequest;
 import com.tenderflow.dto.TenderStatsDTO;
 import com.tenderflow.exception.BusinessException;
 import com.tenderflow.model.AuditLog;
@@ -10,7 +11,7 @@ import com.tenderflow.service.TenderLifecycleService;
 import io.quarkus.panache.common.Page;
 import io.quarkus.panache.common.Parameters;
 import io.quarkus.panache.common.Sort;
-import jakarta.annotation.security.PermitAll;
+import io.quarkus.security.Authenticated;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -61,7 +62,8 @@ public class TenderResource {
     Emitter<Tender> tenderEmitter;
 
     @GET
-    @PermitAll
+    @Authenticated
+    @SecurityRequirement(name = "jwtAuth")
     @Operation(summary = "Lista gare con filtri, paginazione e ordinamento", description = "Mostra le gare pubbliche e le bozze (DRAFT) del solo buyer creatore.")
     public List<Tender> getTenders(
             @Parameter(description = "Stato della gara (es. DRAFT, OPEN, CLOSED)") @QueryParam("status") String status,
@@ -119,14 +121,14 @@ public class TenderResource {
             @APIResponse(responseCode = "401", description = "Non autenticato"),
             @APIResponse(responseCode = "403", description = "Ruolo insufficiente (richiesto BUYER)")
     })
-    public Response create(Tender tender) {
-        if (tender.id != null) {
-            tender.id = null;
+    public Response create(CreateTenderRequest request) {
+        if (request == null) {
+            throw new BusinessException("Dati della gara mancanti");
         }
 
-        String normalizedStatus = (tender.status == null || tender.status.isBlank())
+        String normalizedStatus = (request.status() == null || request.status().isBlank())
                 ? "OPEN"
-                : tender.status.toUpperCase();
+                : request.status().toUpperCase();
 
         if (!normalizedStatus.equals("DRAFT") && !normalizedStatus.equals("OPEN")) {
             throw new BusinessException("Stato iniziale non valido. Usa DRAFT o OPEN");
@@ -135,6 +137,11 @@ public class TenderResource {
         String creatorEmail = jwt.getName();
         String creatorName = jwt.getClaim("fullName");
 
+        Tender tender = new Tender();
+        tender.title = request.title();
+        tender.description = request.description();
+        tender.budget = request.budget();
+        tender.closingDate = request.closingDate();
         tender.status = normalizedStatus;
         tender.createdByEmail = creatorEmail;
         tender.createdByName = (creatorName != null && !creatorName.isBlank()) ? creatorName : creatorEmail;
@@ -269,12 +276,19 @@ public class TenderResource {
 
     @GET
     @Path("/{id}/document")
-    @PermitAll
+    @Authenticated
+    @SecurityRequirement(name = "jwtAuth")
     @Produces("application/pdf")
     @Operation(summary = "Scarica o visualizza il capitolato tecnico PDF", description = "Restituisce il PDF allegato alla gara se presente.")
     public Response downloadDocument(@Parameter(description = "ID della gara") @PathParam("id") Long id) {
         Tender tender = Tender.findById(id);
         if (tender == null) {
+            throw new BusinessException("Gara non trovata", Response.Status.NOT_FOUND);
+        }
+
+        // Una bozza non deve essere rivelata a chi non ne è il proprietario
+        if ("DRAFT".equalsIgnoreCase(tender.status)
+                && !jwt.getName().equalsIgnoreCase(tender.createdByEmail)) {
             throw new BusinessException("Gara non trovata", Response.Status.NOT_FOUND);
         }
 
@@ -364,7 +378,8 @@ public class TenderResource {
 
     @GET
     @Path("/stats")
-    @PermitAll
+    @Authenticated
+    @SecurityRequirement(name = "jwtAuth")
     @Operation(summary = "Statistiche e KPI procurement", description = "Restituisce metriche aggregate su gare, volumi aggiudicati, risparmio medio e top fornitori.")
     public TenderStatsDTO getStats() {
         List<Tender> allTenders = Tender.listAll();

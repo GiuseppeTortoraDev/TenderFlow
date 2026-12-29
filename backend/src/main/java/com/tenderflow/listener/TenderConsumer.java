@@ -27,8 +27,8 @@ public class TenderConsumer {
         broadcaster.publish(new EventBroadcaster.LiveEvent(
                 "TENDER_EVENT",
                 tender.id,
-                tender.title,
-                action + ": " + tender.title
+                null,
+                action + " (Gara #" + tender.id + ")"
         ));
     }
 }
