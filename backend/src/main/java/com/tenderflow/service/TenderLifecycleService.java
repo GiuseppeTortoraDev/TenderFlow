@@ -3,10 +3,11 @@ package com.tenderflow.service;
 import com.tenderflow.model.AuditLog;
 import com.tenderflow.model.Bid;
 import com.tenderflow.model.Tender;
+import com.tenderflow.service.DomainEventPublisher.TenderChanged;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Event;
+import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
-import org.eclipse.microprofile.reactive.messaging.Channel;
-import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jboss.logging.Logger;
 
 import java.time.LocalDate;
@@ -17,8 +18,8 @@ public class TenderLifecycleService {
 
     private static final Logger LOG = Logger.getLogger(TenderLifecycleService.class);
 
-    @Channel("tender-events-out")
-    Emitter<Tender> tenderEmitter;
+    @Inject
+    Event<TenderChanged> tenderEvents;
 
     @Transactional
     public Bid closeAndAwardTender(Tender tender) {
@@ -43,7 +44,7 @@ public class TenderLifecycleService {
                 : "Gara chiusa senza offerte pervenute";
 
         AuditLog.record(tender.id, action, email, name, details);
-        tenderEmitter.send(tender);
+        tenderEvents.fire(new TenderChanged(tender));
         return winningBid;
     }
 

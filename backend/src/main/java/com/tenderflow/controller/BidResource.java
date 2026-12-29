@@ -5,10 +5,12 @@ import com.tenderflow.exception.BusinessException;
 import com.tenderflow.model.AuditLog;
 import com.tenderflow.model.Bid;
 import com.tenderflow.model.Tender;
+import com.tenderflow.service.DomainEventPublisher.BidSaved;
 import io.quarkus.panache.common.Page;
 import io.quarkus.panache.common.Sort;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Event;
 import jakarta.inject.Inject;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
@@ -20,8 +22,6 @@ import org.eclipse.microprofile.openapi.annotations.Operation;
 import org.eclipse.microprofile.openapi.annotations.parameters.Parameter;
 import org.eclipse.microprofile.openapi.annotations.security.SecurityRequirement;
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
-import org.eclipse.microprofile.reactive.messaging.Channel;
-import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.hibernate.exception.ConstraintViolationException;
 
 import java.math.BigDecimal;
@@ -39,8 +39,8 @@ public class BidResource {
     @Inject
     JsonWebToken jwt;
 
-    @Channel("bid-events-out")
-    Emitter<Bid> bidEmitter;
+    @Inject
+    Event<BidSaved> bidEvents;
 
     @POST
     @RolesAllowed("SUPPLIER")
@@ -100,7 +100,7 @@ public class BidResource {
                     String.format("Offerta migliorata al ribasso da € %s a € %s", previousAmount, request.amount())
             );
 
-            bidEmitter.send(existingBid);
+            bidEvents.fire(new BidSaved(existingBid));
             return Response.ok(existingBid).build();
         }
 
@@ -111,7 +111,7 @@ public class BidResource {
         bid.tender = tender;
         bid.submissionDate = LocalDateTime.now();
         try {
-            // Il flush immediato fa emergere qui il vincolo unico, prima di audit ed evento Kafka
+            // Il flush immediato fa emergere qui il vincolo unico, prima di registrare audit ed evento
             bid.persistAndFlush();
         } catch (PersistenceException e) {
             if (isConstraintViolation(e)) {
@@ -130,7 +130,7 @@ public class BidResource {
                 String.format("Nuova offerta economica presentata di € %s", bid.amount)
         );
 
-        bidEmitter.send(bid);
+        bidEvents.fire(new BidSaved(bid));
 
         return Response.status(Response.Status.CREATED).entity(bid).build();
     }
