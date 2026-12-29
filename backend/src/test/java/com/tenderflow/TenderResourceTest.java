@@ -8,11 +8,13 @@ import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDate;
 import java.util.Set;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @QuarkusTest
@@ -20,6 +22,8 @@ public class TenderResourceTest {
 
     @Inject
     TenderLifecycleService lifecycleService;
+
+    private static final LocalDate FUTURE_DATE = LocalDate.now().plusDays(30);
 
     private static String buyerToken;
     private static String otherBuyerToken;
@@ -90,10 +94,10 @@ public class TenderResourceTest {
                 "title": "Gara Cyber Security",
                 "description": "Fornitura SOC Managed",
                 "budget": 60000.00,
-                "closingDate": "2026-12-31",
+                "closingDate": "%s",
                 "status": "DRAFT"
             }
-            """;
+            """.formatted(FUTURE_DATE);
 
         // 1. SUPPLIER tenta di creare una gara -> 403 Forbidden
         given()
@@ -221,6 +225,7 @@ public class TenderResourceTest {
         assertTrue(closed >= 1);
 
         given()
+                .auth().oauth2(buyerToken)
                 .queryParam("title", "Gara Manutenzione Scaduta")
                 .when()
                 .get("/api/tenders")
@@ -237,10 +242,10 @@ public class TenderResourceTest {
                 "title": "Gara Infrastruttura Cloud",
                 "description": "Gara con capitolato PDF",
                 "budget": 90000.00,
-                "closingDate": "2026-12-31",
+                "closingDate": "%s",
                 "status": "OPEN"
             }
-            """;
+            """.formatted(FUTURE_DATE);
 
         Integer tenderId = given()
                 .auth().oauth2(buyerToken)
@@ -276,6 +281,7 @@ public class TenderResourceTest {
 
         // Download del PDF -> 200 OK application/pdf
         given()
+                .auth().oauth2(supplierToken)
                 .when()
                 .get("/api/tenders/" + tenderId + "/document")
                 .then()
@@ -286,6 +292,7 @@ public class TenderResourceTest {
     @Test
     public void testProcurementAnalyticsStats() {
         given()
+                .auth().oauth2(buyerToken)
                 .when()
                 .get("/api/tenders/stats")
                 .then()
@@ -301,10 +308,10 @@ public class TenderResourceTest {
                 "title": "Gara Audit e Report",
                 "description": "Verifica log tracciabilita ed export CSV",
                 "budget": 30000.00,
-                "closingDate": "2026-12-31",
+                "closingDate": "%s",
                 "status": "OPEN"
             }
-            """;
+            """.formatted(FUTURE_DATE);
 
         Integer tenderId = given()
                 .auth().oauth2(buyerToken)
@@ -334,5 +341,64 @@ public class TenderResourceTest {
                 .then()
                 .statusCode(200)
                 .contentType("text/csv;charset=UTF-8");
+    }
+
+    @Test
+    public void testReadEndpointsRequireAuthentication() {
+        for (String path : new String[]{"/api/tenders", "/api/tenders/stats", "/api/tenders/1/document"}) {
+            given().when().get(path).then().statusCode(401);
+        }
+    }
+
+    @Test
+    public void testClientCannotSetAwardFields() {
+        given()
+                .auth().oauth2(buyerToken)
+                .contentType(ContentType.JSON)
+                .body("""
+                    {
+                        "title": "Gara con campi abusivi",
+                        "budget": 1000.00,
+                        "status": "DRAFT",
+                        "winningBidderName": "Fornitore Falso",
+                        "winningAmount": 1.00
+                    }
+                    """)
+                .when()
+                .post("/api/tenders")
+                .then()
+                .statusCode(201)
+                .body("winningBidderName", nullValue())
+                .body("winningAmount", nullValue());
+    }
+
+    @Test
+    public void testDraftDocumentIsHiddenFromOtherUsers() {
+        Integer tenderId = given()
+                .auth().oauth2(buyerToken)
+                .contentType(ContentType.JSON)
+                .body("""
+                    { "title": "Bozza riservata", "budget": 1000.00, "status": "DRAFT" }
+                    """)
+                .when()
+                .post("/api/tenders")
+                .then()
+                .statusCode(201)
+                .extract()
+                .path("id");
+
+        byte[] pdf = "%PDF-1.4\n%%EOF".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        given()
+                .auth().oauth2(buyerToken)
+                .multiPart("file", "bozza.pdf", pdf, "application/pdf")
+                .when()
+                .post("/api/tenders/" + tenderId + "/document")
+                .then()
+                .statusCode(200);
+
+        given().auth().oauth2(supplierToken).when().get("/api/tenders/" + tenderId + "/document")
+                .then().statusCode(404);
+        given().auth().oauth2(buyerToken).when().get("/api/tenders/" + tenderId + "/document")
+                .then().statusCode(200);
     }
 }

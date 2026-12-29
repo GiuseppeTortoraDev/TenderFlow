@@ -1,5 +1,6 @@
 package com.tenderflow.controller;
 
+import com.tenderflow.dto.BidRequest;
 import com.tenderflow.exception.BusinessException;
 import com.tenderflow.model.AuditLog;
 import com.tenderflow.model.Bid;
@@ -46,7 +47,7 @@ public class BidResource {
     @Operation(summary = "Invia o aggiorna al ribasso un'offerta (Solo SUPPLIER)", description = "Richiede il ruolo SUPPLIER.")
     public Response createBid(
             @Parameter(description = "ID della gara") @PathParam("tenderId") Long tenderId,
-            Bid bid) {
+            BidRequest request) {
 
         Tender tender = Tender.findById(tenderId);
         if (tender == null) {
@@ -61,18 +62,18 @@ public class BidResource {
             throw new BusinessException("Il termine per la presentazione delle offerte per questa gara e' scaduto");
         }
 
-        if (bid.amount == null || bid.amount.compareTo(BigDecimal.ZERO) <= 0) {
+        if (request == null || request.amount() == null || request.amount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("L'importo dell'offerta deve essere maggiore di zero");
         }
 
-        if (tender.budget != null && bid.amount.compareTo(tender.budget) > 0) {
+        if (tender.budget != null && request.amount().compareTo(tender.budget) > 0) {
             throw new BusinessException("L'importo dell'offerta supera il budget massimo della gara");
         }
 
         String authenticatedEmail = jwt.getName();
         String authenticatedName = jwt.getClaim("fullName");
         if (authenticatedName == null || authenticatedName.isBlank()) {
-            authenticatedName = authenticatedEmail != null ? authenticatedEmail : bid.bidderName;
+            authenticatedName = authenticatedEmail != null ? authenticatedEmail : "Fornitore";
         }
 
         // Verifica se il fornitore ha già inviato un'offerta su questa gara
@@ -81,11 +82,11 @@ public class BidResource {
                 : null;
 
         if (existingBid != null) {
-            if (bid.amount.compareTo(existingBid.amount) >= 0) {
+            if (request.amount().compareTo(existingBid.amount) >= 0) {
                 throw new BusinessException("Hai gia' inviato un'offerta di € " + existingBid.amount + ". Puoi solo migliorarla al ribasso.");
             }
             BigDecimal previousAmount = existingBid.amount;
-            existingBid.amount = bid.amount;
+            existingBid.amount = request.amount();
             existingBid.bidderName = authenticatedName;
             existingBid.submissionDate = LocalDateTime.now();
 
@@ -94,13 +95,15 @@ public class BidResource {
                     "BID_UPDATED",
                     authenticatedEmail,
                     authenticatedName,
-                    String.format("Offerta migliorata al ribasso da € %s a € %s", previousAmount, bid.amount)
+                    String.format("Offerta migliorata al ribasso da € %s a € %s", previousAmount, request.amount())
             );
 
             bidEmitter.send(existingBid);
             return Response.ok(existingBid).build();
         }
 
+        Bid bid = new Bid();
+        bid.amount = request.amount();
         bid.bidderEmail = authenticatedEmail;
         bid.bidderName = authenticatedName;
         bid.tender = tender;

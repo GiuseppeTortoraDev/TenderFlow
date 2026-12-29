@@ -88,9 +88,8 @@
               <!-- Capitolato Tecnico PDF -->
               <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
                 <a *ngIf="tender.documentOriginalName && tender.id"
-                   [href]="getDocumentUrl(tender.id)"
-                   target="_blank"
-                   rel="noopener"
+                   href="#"
+                   (click)="onOpenDocument($event, tender.id)"
                    class="badge bg-info-subtle text-info-emphasis border border-info-subtle text-decoration-none">
                   📄 {{ tender.documentOriginalName }}
                 </a>
@@ -170,9 +169,8 @@
 
           <!-- Link diretto al Capitolato nel dettaglio -->
           <div *ngIf="current.documentOriginalName && current.id">
-            <a [href]="getDocumentUrl(current.id)"
-               target="_blank"
-               rel="noopener"
+            <a href="#"
+               (click)="onOpenDocument($event, current.id)"
                class="btn btn-outline-info btn-sm fw-semibold">
               📄 Apri Capitolato Tecnico ({{ current.documentOriginalName }})
             </a>

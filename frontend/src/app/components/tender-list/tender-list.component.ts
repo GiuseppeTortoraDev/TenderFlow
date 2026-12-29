@@ -262,8 +262,27 @@ export class TenderListComponent implements OnInit {
     });
   }
 
-  getDocumentUrl(tenderId: number): string {
-    return this.tenderService.getDocumentUrl(tenderId);
+  // Il PDF richiede il token JWT, che un semplice link non invierebbe
+  onOpenDocument(event: Event, tenderId: number): void {
+    event.preventDefault();
+    event.stopPropagation();
+    // La scheda va aperta subito, altrimenti il browser la blocca come popup
+    const tab = window.open('', '_blank');
+    this.tenderService.downloadDocument(tenderId).subscribe({
+      next: (blob) => {
+        const url = window.URL.createObjectURL(blob);
+        if (tab) {
+          tab.location.href = url;
+        } else {
+          window.location.href = url;
+        }
+        setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+      },
+      error: () => {
+        tab?.close();
+        alert('Impossibile aprire il capitolato PDF.');
+      }
+    });
   }
 
   onDocumentSelected(event: Event, tender: Tender): void {

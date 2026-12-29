@@ -22,11 +22,12 @@ public class BidConsumer {
         LOG.infof(" [KAFKA EVENT] Nuova offerta ricevuta! Offerente: %s | Importo: %s € | Gara ID: %d",
                 bid.bidderName, bid.amount, tenderId);
 
+        // Lo stream SSE è pubblico: nessun nome o importo, il client ricarica i dati via API autenticata
         broadcaster.publish(new EventBroadcaster.LiveEvent(
                 "BID_EVENT",
                 tenderId,
-                bid.bidderName,
-                "Nuova offerta di € " + bid.amount + " da " + bid.bidderName + " (Gara #" + tenderId + ")"
+                null,
+                "Nuova offerta ricevuta (Gara #" + tenderId + ")"
         ));
     }
 }
